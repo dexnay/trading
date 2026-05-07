@@ -1,0 +1,77 @@
+@startuml
+title Бизнес?процесс Java open?space системы мониторинга портфеля
+
+actor "Трейдер" as Trader
+participant "Web UI" as Web
+participant "Portfolio Service" as PS
+participant "Alert Engine" as AE
+participant "STM32 Gateway" as STM
+participant "STM32" as MCU
+participant "LED Panel" as LED
+participant "Market Data Service" as MDS
+participant "Trading API" as TradingAPI
+participant "Notification Service" as NS
+
+Trader -> Web: Задаёт параметры портфеля
+Web -> PS: REST POST /portfolio
+PS -> PS: Сохраняет в PostgreSQL
+
+
+loop Каждые 60 сек
+  PS -> MDS: REST GET /prices
+  MDS -> PS: Возвращает цены
+  PS -> PS: Обновляет статусы бумаг
+  PS -> AE: gRPC updateStockStatus
+  AE -> AE: Анализирует отклонения
+  AE -> STM: MQTT команда на светодиод
+  STM -> MCU: UART сигнал
+  MCU -> LED: Включает светодиод (R/Y/G)
+  Trader -> LED: Визуально отслеживает
+end
+
+alt При красном сигнале (стоп?лосс)
+  LED -> Trader: Визуальное оповещение (красный светодиод)
+  Trader -> Web: Открывает веб?интерфейс
+  Web -> PS: REST GET /portfolio/status
+  PS -> Web: Возвращает детали по бумаге
+  Trader -> Web: Принимает решение
+
+  alt Закрыть позицию
+    Web -> TradingAPI: SEND ORDER (SELL)
+  else Скорректировать стоп?лосс
+    Web -> PS: PATCH /portfolio/{symbol}/stoploss
+    PS -> PS: Обновляет уровень в БД
+  else Оставить как есть
+    Trader -> Trader: Продолжает наблюдение
+  end
+end
+
+alt При зелёном сигнале (тейк?профит)
+  LED -> Trader: Визуальное оповещение (зелёный светодиод)
+  Trader -> Web: Открывает веб?интерфейс
+  Web -> PS: REST GET /portfolio/status
+  PS -> Web: Возвращает детали по бумаге
+  Trader -> Web: Принимает решение
+
+  alt Зафиксировать прибыль
+    Web -> TradingAPI: SEND ORDER (SELL)
+  else Поднять тейк?профит
+    Web -> PS: PATCH /portfolio/{symbol}/takeprofit
+    PS -> PS: Обновляет уровень в БД
+  else Оставить как есть
+    Trader -> Trader: Продолжает наблюдение
+  end
+end
+
+alt При жёлтом сигнале
+  LED -> Trader: Нейтральный статус (жёлтый светодиод)
+  Trader -> Trader: Наблюдает, ждёт развития ситуации
+end
+
+' Дополнительные функции
+Trader -> Web: Запросы к веб?интерфейсу
+Web -> NS: Запрос уведомлений
+NS -> Trader: Отправляет уведомление (Telegram/email/SMS)
+PS -> PS: Логирует все события в БД
+
+@enduml
